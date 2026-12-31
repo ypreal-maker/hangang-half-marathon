@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
   <link rel="stylesheet" href="./vendor/leaflet/leaflet.css" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=2" />
 </head>
 <body>
   <div class="app-shell">
@@ -87,9 +87,10 @@
           </button>
         </div>
 
-        <div class="tile-source-group" id="tileSourceGroup" role="group" aria-label="밝은 지도 타일 스타일">
-          <button type="button" class="tile-pill active" id="btnTileCarto" data-tile="carto" title="CartoDB Voyager 깔끔한 러닝 지도">CartoDB</button>
-          <button type="button" class="tile-pill" id="btnTileOsm" data-tile="osm" title="OpenStreetMap 한국어 상세 지도">OSM</button>
+        <div class="tile-source-group" id="tileSourceGroup" role="group" aria-label="지도 배경 스타일">
+          <button type="button" class="tile-pill active" id="btnTileGoogle" data-tile="google" title="Google 한국어 HD 지도">Google</button>
+          <button type="button" class="tile-pill" id="btnTileSatellite" data-tile="satellite" title="Google 위성 하이브리드 지도">위성</button>
+          <button type="button" class="tile-pill" id="btnTileOsm" data-tile="osm" title="OpenStreetMap 한강 산책로 상세 지도">OSM</button>
         </div>
       </div>
 
@@ -129,7 +130,7 @@
   </div>
 
   <script src="./vendor/leaflet/leaflet.js"></script>
-  <script src="./data/routes.js"></script>
-  <script src="./app.js"></script>
+  <script src="./data/routes.js?v=2"></script>
+  <script src="./app.js?v=2"></script>
 </body>
 </html>

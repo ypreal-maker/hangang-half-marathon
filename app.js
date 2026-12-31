@@ -9,10 +9,10 @@
 
   // ==================== State ====================
   const state = {
-    theme: 'light',       // 'light' | 'dark'
-    lightTile: 'carto',   // 'carto' | 'osm'
-    activeCourseId: null, // null = overview all 4 courses
-    paceSecPerKm: 300,    // 5:00 /km default
+    theme: 'light',          // 'light' | 'dark'
+    basemap: 'google',       // 'google' | 'satellite' | 'osm'
+    activeCourseId: null,    // null = overview all 4 courses
+    paceSecPerKm: 300,       // 5:00 /km default
   };
 
   // ==================== Geo & Time Helpers ====================
@@ -92,55 +92,78 @@
   L.control.zoom({ position: 'bottomright' }).addTo(map);
 
   const tileLayers = {
-    cartoLight: L.tileLayer(
-      'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+    googleLight: L.tileLayer(
+      'https://mt{s}.google.com/vt/lyrs=m&hl=ko&scale=2&x={x}&y={y}&z={z}',
       {
-        attribution:
-          '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>',
-        subdomains: 'abcd',
+        attribution: '&copy; Google Maps',
+        subdomains: ['0', '1', '2', '3'],
         maxZoom: 20,
-        crossOrigin: true,
+        maxNativeZoom: 20,
+      }
+    ),
+    googleSatellite: L.tileLayer(
+      'https://mt{s}.google.com/vt/lyrs=y&hl=ko&scale=2&x={x}&y={y}&z={z}',
+      {
+        attribution: '&copy; Google Maps Satellite',
+        subdomains: ['0', '1', '2', '3'],
+        maxZoom: 20,
+        maxNativeZoom: 20,
       }
     ),
     osmLight: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution:
         '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
-      maxZoom: 19,
-      crossOrigin: true,
+      maxZoom: 20,
+      maxNativeZoom: 19,
     }),
-    cartoDark: L.tileLayer(
-      'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+    vworldDark: L.tileLayer(
+      'https://xdworld.vworld.kr/2d/midnight/service/{z}/{x}/{y}.png',
       {
-        attribution:
-          '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>',
-        subdomains: 'abcd',
+        attribution: '&copy; 국토교통부 VWorld',
         maxZoom: 20,
-        crossOrigin: true,
+        maxNativeZoom: 18,
       }
     ),
+    osmDark: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution:
+        '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
+      maxZoom: 20,
+      maxNativeZoom: 19,
+      className: 'google-dark-tiles',
+    }),
   };
 
-  let currentTileLayer = tileLayers.cartoLight.addTo(map);
+  let currentTileLayer = tileLayers.googleLight.addTo(map);
 
-  // Subtle tile error fallback (if OSM ever throttles, automatically stay crisp on CartoDB)
+  // Automatic fallback if any provider hiccups
   let tileErrorCount = 0;
   Object.entries(tileLayers).forEach(([key, layer]) => {
     layer.on('tileerror', () => {
       tileErrorCount++;
-      if (key === 'osmLight' && tileErrorCount >= 4 && currentTileLayer === tileLayers.osmLight) {
-        setLightTile('carto');
-        showToast('CartoDB 지도로 전환됨', 'OpenStreetMap 타일 응답이 지연되어 CartoDB 타일로 전환했습니다.');
+      if (tileErrorCount >= 5) {
+        tileErrorCount = 0;
+        if (key === 'googleLight' && currentTileLayer === tileLayers.googleLight) {
+          setBasemap('osm');
+          showToast('OpenStreetMap 지도로 전환됨', '일시적 응답 지연으로 OSM 타일로 자동 전환했습니다.');
+        } else if (key === 'vworldDark' && currentTileLayer === tileLayers.vworldDark) {
+          map.removeLayer(currentTileLayer);
+          tileLayers.osmDark.addTo(map);
+          tileLayers.osmDark.bringToBack();
+          currentTileLayer = tileLayers.osmDark;
+        }
       }
     });
   });
 
   function applyBasemap() {
-    const nextLayer =
-      state.theme === 'dark'
-        ? tileLayers.cartoDark
-        : state.lightTile === 'osm'
-        ? tileLayers.osmLight
-        : tileLayers.cartoLight;
+    let nextLayer;
+    if (state.basemap === 'satellite') {
+      nextLayer = tileLayers.googleSatellite;
+    } else if (state.theme === 'dark') {
+      nextLayer = state.basemap === 'osm' ? tileLayers.osmDark : tileLayers.vworldDark;
+    } else {
+      nextLayer = state.basemap === 'osm' ? tileLayers.osmLight : tileLayers.googleLight;
+    }
 
     if (currentTileLayer !== nextLayer) {
       map.removeLayer(currentTileLayer);
@@ -709,7 +732,8 @@
   // ==================== Theme & Controls Wiring ====================
   const btnLightTheme = document.getElementById('btnLightTheme');
   const btnDarkTheme = document.getElementById('btnDarkTheme');
-  const btnTileCarto = document.getElementById('btnTileCarto');
+  const btnTileGoogle = document.getElementById('btnTileGoogle');
+  const btnTileSatellite = document.getElementById('btnTileSatellite');
   const btnTileOsm = document.getElementById('btnTileOsm');
   const coursePanel = document.getElementById('coursePanel');
   const sheetToggleBtn = document.getElementById('sheetToggleBtn');
@@ -721,24 +745,25 @@
     btnDarkTheme.classList.toggle('active', theme === 'dark');
     btnLightTheme.setAttribute('aria-pressed', String(theme === 'light'));
     btnDarkTheme.setAttribute('aria-pressed', String(theme === 'dark'));
+    btnTileGoogle.textContent = theme === 'dark' ? '야간지도' : 'Google';
 
     applyBasemap();
     refreshCourseStyles();
   }
 
-  function setLightTile(tileName) {
-    state.lightTile = tileName;
-    btnTileCarto.classList.toggle('active', tileName === 'carto');
-    btnTileOsm.classList.toggle('active', tileName === 'osm');
-    if (state.theme === 'light') {
-      applyBasemap();
-    }
+  function setBasemap(name) {
+    state.basemap = name;
+    btnTileGoogle.classList.toggle('active', name === 'google');
+    btnTileSatellite.classList.toggle('active', name === 'satellite');
+    btnTileOsm.classList.toggle('active', name === 'osm');
+    applyBasemap();
   }
 
   btnLightTheme.addEventListener('click', () => setTheme('light'));
   btnDarkTheme.addEventListener('click', () => setTheme('dark'));
-  btnTileCarto.addEventListener('click', () => setLightTile('carto'));
-  btnTileOsm.addEventListener('click', () => setLightTile('osm'));
+  btnTileGoogle.addEventListener('click', () => setBasemap('google'));
+  btnTileSatellite.addEventListener('click', () => setBasemap('satellite'));
+  btnTileOsm.addEventListener('click', () => setBasemap('osm'));
   btnOverview.addEventListener('click', showAllCourses);
 
   hudGpxBtn.addEventListener('click', () => {

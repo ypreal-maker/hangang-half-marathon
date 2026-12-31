@@ -567,10 +567,8 @@ html[data-theme="dark"] .pace-selector select option {
   transition: opacity 0.2s ease, transform 0.2s ease;
 }
 
-html[data-theme="dark"] .tile-source-group {
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-4px);
+.google-dark-tiles {
+  filter: invert(92%) hue-rotate(180deg) brightness(95%) contrast(90%) saturate(85%);
 }
 
 .tile-pill {
