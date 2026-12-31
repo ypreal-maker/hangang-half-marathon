@@ -198,14 +198,16 @@
     });
   }
 
-  function buildEndpointIcon(marker, isLoop) {
+  function buildEndpointIcon(marker, isLoop, isOutAndBack) {
     const isStart = marker.type === 'start';
     const shortLabel = isStart
-      ? isLoop
+      ? isLoop || isOutAndBack
         ? '출발·도착'
         : '출발'
+      : isOutAndBack
+      ? '반환점'
       : '도착';
-    const letter = isStart ? 'S' : 'F';
+    const letter = isStart ? 'S' : isOutAndBack ? '↺' : 'F';
     return L.divIcon({
       className: 'custom-marker-icon',
       iconSize: [0, 0],
@@ -273,6 +275,7 @@
     courses.forEach((course) => {
       const group = L.layerGroup().addTo(map);
       const isLoop = course.type.includes('순환');
+      const isOutAndBack = course.type.includes('왕복');
 
       // Outer glow / casing polyline
       const casing = L.polyline(course.coordinates, {
@@ -313,7 +316,7 @@
       course.markers.forEach((m, idx) => {
         const isEndpoint = m.type === 'start' || m.type === 'finish';
         const icon = isEndpoint
-          ? buildEndpointIcon(m, isLoop)
+          ? buildEndpointIcon(m, isLoop, isOutAndBack)
           : buildBridgeIcon(m, course.color, false);
 
         const leafletMarker = L.marker([m.lat, m.lon], {
@@ -354,6 +357,7 @@
       const isSelected = id === state.activeCourseId;
       const isOverview = !hasSelection;
       const isLoop = course.type.includes('순환');
+      const isOutAndBack = course.type.includes('왕복');
 
       // Polyline styling
       if (isSelected) {
@@ -426,7 +430,7 @@
           marker.setOpacity(1);
           marker.setIcon(
             isEndpoint
-              ? buildEndpointIcon(data, isLoop)
+              ? buildEndpointIcon(data, isLoop, isOutAndBack)
               : buildBridgeIcon(data, course.color, true)
           );
           marker.setZIndexOffset(isEndpoint ? 500 : 360);
@@ -434,7 +438,7 @@
           marker.setOpacity(isEndpoint ? 0.96 : 0.78);
           marker.setIcon(
             isEndpoint
-              ? buildEndpointIcon(data, isLoop)
+              ? buildEndpointIcon(data, isLoop, isOutAndBack)
               : buildBridgeIcon(data, course.color, false)
           );
           marker.setZIndexOffset(isEndpoint ? 300 : 140);
@@ -540,6 +544,11 @@
     if (course.id === 'jungnang-hangang') {
       // Gentle downstream descent from Wolgye/Hagye (25m) to Han River (14m)
       return (25.0 - 10.5 * frac + Math.sin(frac * Math.PI * 6) * 1.0).toFixed(1);
+    }
+    if (course.id === 'guri-jamsilrail-21k') {
+      const bridgeOut = 12.0 * Math.exp(-(((frac - 0.38) / 0.03) ** 2));
+      const bridgeBack = 12.0 * Math.exp(-(((frac - 0.62) / 0.03) ** 2));
+      return (base + bridgeOut + bridgeBack + Math.sin(frac * Math.PI * 6) * 1.0).toFixed(1);
     }
     if (course.id === 'songpa-dulle') {
       const ridge = 18.0 * Math.exp(-(((frac - 0.34) / 0.16) ** 2));

@@ -356,9 +356,21 @@ async function main() {
     [37.52065, 126.96080], // 이촌한강공원 도착
   ]));
 
-  const dists = [pts1, pts2, pts3, pts4, pts5, pts6, pts7].map((p) => Number(totalKm(p).toFixed(2)));
-  console.log('\n=== 7-COURSE PURE OSM GRAPH SUMMARY ===');
-  dists.forEach((d, i) => console.log(`  C0${i + 1}: ${d.toFixed(2)} km (${[pts1, pts2, pts3, pts4, pts5, pts6, pts7][i].length} pts)`));
+  // Course 08: 구리·잠실철교 무신호 하프 왕복 (21.10km, 일반 차도 횡단보도 0개!)
+  // 구리한강시민공원(코스모스광장) -> 강북 산책로 -> 잠실철교(차 0대 전용교) -> 잠실한강공원(10.55km 반환) -> 잠실철교 -> 구리 복귀
+  const c8Out = cleanMicroBacktracks(chainRoute(gHan, [
+    [37.57680, 127.14750], // 구리한강시민공원 코스모스광장 한강북자전거길 출발
+    [37.54700, 127.10990], // 광진교 북단 통과
+    [37.53278, 127.09468], // 잠실철교 북단 진입
+    [37.52404, 127.10176], // 잠실철교 남단 (차 0대 전용교 도강)
+    [37.51828, 127.08397], // 잠실한강공원 (잠실선착장 · 10.55km 반환점)
+  ]));
+  const c8Back = c8Out.slice(0, -1).reverse();
+  const pts8 = [...c8Out, ...c8Back];
+
+  const dists = [pts1, pts2, pts3, pts4, pts5, pts6, pts7, pts8].map((p) => Number(totalKm(p).toFixed(2)));
+  console.log('\n=== 8-COURSE PURE OSM GRAPH SUMMARY ===');
+  dists.forEach((d, i) => console.log(`  C0${i + 1}: ${d.toFixed(2)} km (${[pts1, pts2, pts3, pts4, pts5, pts6, pts7, pts8][i].length} pts)`));
 
   const courses = [
     {
@@ -551,15 +563,40 @@ async function main() {
         { type: 'finish', name: '도착 · 이촌한강공원', desc: '한강대교 북단·이촌역 방면 하프 피니시', ...snapMarker(pts7, pts7[pts7.length - 1][0], pts7[pts7.length - 1][1], 0.98, 1) },
       ],
     },
+    {
+      id: 'guri-jamsilrail-21k',
+      number: '08',
+      title: '구리·잠실철교 무신호 하프',
+      subtitle: '구리한강시민공원 → 잠실철교(차 0대) → 잠실한강공원 반환(10.55km)',
+      type: '왕복 · 21.1K 무신호',
+      color: '#06B6D4',
+      glowColor: 'rgba(6, 182, 212, 0.35)',
+      distanceKm: dists[7],
+      distanceLabel: `${dists[7].toFixed(1)} km`,
+      elevationGainM: 42,
+      difficulty: '중급 · 일반도로 횡단보도 0개',
+      surface: '구리·강북 한강 산책로 + 잠실철교 보행전용교',
+      highlights: '구리한강시민공원 진입 후 완주까지 일반 차도 횡단보도·신호 대기 0회! 차가 아예 안 다니는 잠실철교만 건너 잠실한강공원(10.55km)에서 반환하는 딱 21.1km 원점 회귀 코스.',
+      tips: '광진교(다리 위 2차선 횡단보도 1개 존재)와 달리 잠실철교는 100% 차량 분리 입체 연결. 잠실한강공원 편의점·음수대에서 반환 급수 후 복귀 추천.',
+      gpxFileName: 'hangang-08-guri-jamsilrail-21k.gpx',
+      coordinates: pts8,
+      markers: [
+        { type: 'start', name: '출발/도착 · 구리한강시민공원', desc: '코스모스광장 한강북자전거길 원점 회귀 (무신호 21.1km)', ...snapMarker(pts8, pts8[0][0], pts8[0][1], 0, 0.02) },
+        { type: 'bridge', name: '구리암사대교 북단', desc: '구리에서 서울 강북 산책로로 매끄럽게 진입', ...snapMarker(pts8, 37.5616, 127.1171, 0.04, 0.22) },
+        { type: 'bridge', name: '광진교 · 천호대교 북단', desc: '강변 직선 주로 · 아차산·광나루 조망', ...snapMarker(pts8, 37.5470, 127.1099, 0.14, 0.32) },
+        { type: 'bridge', name: '잠실철교 (차량 0대 보행전용교)', desc: '횡단보도·차 매연 0! 롯데월드타워 뷰 도강 구간', ...snapMarker(pts8, 37.5270, 127.0992, 0.32, 0.46) },
+        { type: 'finish', name: '반환점 (10.55km) · 잠실한강공원', desc: '잠실선착장 부근 정확히 절반 반환 → 잠실철교 경유 구리 복귀', ...snapMarker(pts8, 37.5183, 127.0840, 0.47, 0.53) },
+      ],
+    },
   ];
 
-  for (const c of courses.slice(4)) {
+  for (const c of courses.slice(7)) {
     console.log(`\nMarkers for ${c.number} ${c.title} (${c.distanceLabel}):`);
     for (const m of c.markers) console.log(`  [${m.type}] ${m.name} @ ${m.km} km (err ${m.errM}m)`);
   }
 
   const outPath = path.resolve('hangang-half-marathon', 'data', 'routes.js');
-  const content = `// Auto-generated strictly from official OpenStreetMap riverside & stream trail relations (7 courses)\nwindow.HANGANG_COURSES = ${JSON.stringify(courses, null, 2)};\n`;
+  const content = `// Auto-generated strictly from official OpenStreetMap riverside & stream trail relations (8 courses)\nwindow.HANGANG_COURSES = ${JSON.stringify(courses, null, 2)};\n`;
   fs.writeFileSync(outPath, content, 'utf8');
   console.log(`\nSaved ${outPath} (${(content.length / 1024).toFixed(1)} KB)`);
 }
