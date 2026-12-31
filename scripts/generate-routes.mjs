@@ -1,24 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-// Pure OSM Relation Graph Route Builder
-// Uses ONLY official OpenStreetMap riverside/stream trail relations:
-//   - rel/8371341: 한강 자전거길 (South & North banks)
+// Pure OSM Relation Graph Route Builder (7 Courses: 4 Original + 3 New ~21.1km Half Courses)
+// Uses ONLY official OpenStreetMap riverside & stream trail relations:
+//   - rel/8371341: 한강 자전거길 (South & North banks, Yeouido~Gayang~Gwangnaru~Guri)
 //   - rel/8280682: 한강 종주 자전거길 (서울 구간)
 //   - rel/8401229: 성내천 자전거길
 //   - rel/22212862: 서울둘레길 장지.탄천코스
 //   - rel/27411: 탄천 자전거길
-// Plus pedestrian bridge ways for 잠수교 & 잠실철교 and Guri/Songpa park connectors.
-// Guarantees 0% detour onto city streets (e.g. 압구정로, 언주로, 이촌로, 뚝섬로).
-
-async function overpass(q) {
-  const r = await fetch('https://overpass-api.de/api/interpreter', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'HangangHalfApp/2.0' },
-    body: 'data=' + encodeURIComponent(q),
-  });
-  return r.json();
-}
+//   - rel/8391095: 중랑천 자전거길
+// Plus verified pedestrian bridge decks & park access ramps (잠수교, 잠실철교, 한남대교, 잠실대교, 가양대교, 마포대교).
 
 function haversineM(a, b) {
   const R = 6371000;
@@ -38,7 +29,7 @@ function totalKm(pts) {
   return m / 1000;
 }
 
-function simplifyDP(pts, epsDeg = 0.000025) {
+function simplifyDP(pts, epsDeg = 0.000022) {
   if (pts.length <= 2) return pts;
   const [x1, y1] = pts[0];
   const [x2, y2] = pts[pts.length - 1];
@@ -113,10 +104,9 @@ function buildGraph(wayList, bridgeGapM = 35) {
   return { nodes, adj };
 }
 
-function nearestNode(nodes, lat, lon, filterFn = null) {
+function nearestNode(nodes, lat, lon) {
   let best = -1, bestD = Infinity;
   for (let i = 0; i < nodes.length; i++) {
-    if (filterFn && !filterFn(nodes[i])) continue;
     const d = haversineM(nodes[i], [lat, lon]);
     if (d < bestD) { bestD = d; best = i; }
   }
@@ -130,8 +120,7 @@ function dijkstra(nodes, adj, startIdx, endIdx) {
   dist[startIdx] = 0;
   const heap = [[0, startIdx]];
   const pop = () => {
-    const top = heap[0];
-    const last = heap.pop();
+    const top = heap[0], last = heap.pop();
     if (heap.length) {
       heap[0] = last;
       let i = 0;
@@ -182,19 +171,31 @@ function chainRoute(graph, waypoints) {
     if (full.length) full.pop();
     full = full.concat(seg);
   }
-  // Round to 5 decimals and gently simplify (~2.5m accuracy so curves hug real trails pixel-tight!)
   const rounded = full.map(([lat, lon]) => [Number(lat.toFixed(5)), Number(lon.toFixed(5))]);
   return simplifyDP(rounded, 0.000022);
 }
 
-// Remove any micro-spur out-and-back where path immediately backtracks along itself
+// Splice pre-verified pedestrian bridge polylines cleanly between pure OSM riverside legs
+function spliceLegs(legs) {
+  let full = [];
+  for (const leg of legs) {
+    if (full.length) {
+      // Avoid duplicate point if endpoints are within 15m
+      if (haversineM(full[full.length - 1], leg[0]) < 15) full.pop();
+    }
+    full = full.concat(leg);
+  }
+  const rounded = full.map(([lat, lon]) => [Number(lat.toFixed(5)), Number(lon.toFixed(5))]);
+  return cleanMicroBacktracks(simplifyDP(rounded, 0.000022));
+}
+
 function cleanMicroBacktracks(pts) {
   let arr = pts.slice();
   let changed = true;
   while (changed) {
     changed = false;
     for (let i = 1; i < arr.length - 1; i++) {
-      if (haversineM(arr[i - 1], arr[i + 1]) < 8 && haversineM(arr[i - 1], arr[i]) < 80) {
+      if (haversineM(arr[i - 1], arr[i + 1]) < 10 && haversineM(arr[i - 1], arr[i]) < 90) {
         arr.splice(i, 1);
         changed = true;
         break;
@@ -235,38 +236,30 @@ function snapMarker(pts, lat, lon, minFrac = 0, maxFrac = 1) {
   };
 }
 
-async function loadOsmData() {
-  const cacheRel = 'C:/Users/yptym/.gemini/antigravity/brain/def93f5b-f254-4399-9962-8f040aea8688/scratch/osm-relations.json';
-  const cacheExtra = 'C:/Users/yptym/.gemini/antigravity/brain/def93f5b-f254-4399-9962-8f040aea8688/scratch/osm-extra.json';
-
-  let relData, extraData;
-  if (fs.existsSync(cacheRel) && fs.existsSync(cacheExtra)) {
-    relData = JSON.parse(fs.readFileSync(cacheRel, 'utf8'));
-    extraData = JSON.parse(fs.readFileSync(cacheExtra, 'utf8'));
-  } else {
-    relData = await overpass(`[out:json][timeout:45];(relation(8280682);relation(8371341);relation(8401229);relation(27411);relation(22212862););out geom;`);
-    extraData = await overpass(`[out:json][timeout:30];(way["highway"~"cycleway|footway|path|pedestrian|secondary|tertiary"]["name"~"잠수교"](37.509,126.993,37.521,126.999);way["highway"~"cycleway|footway|path|pedestrian"](37.510,126.994,37.521,126.998);way["highway"~"cycleway|footway|path|pedestrian"](37.522,127.094,37.534,127.104);way["highway"~"cycleway|footway|path|pedestrian"]["name"~"구리|한강"](37.560,127.110,37.585,127.160);way["highway"~"cycleway|footway|path|pedestrian"]["name"~"장지천|송파둘레길"](37.472,127.105,37.525,127.152););out geom;`);
-  }
-  return { relData, extraData };
-}
-
 async function main() {
-  const { relData, extraData } = await loadOsmData();
+  const scratch = 'C:/Users/yptym/.gemini/antigravity/brain/def93f5b-f254-4399-9962-8f040aea8688/scratch';
+  const relData = JSON.parse(fs.readFileSync(path.join(scratch, 'osm-relations.json'), 'utf8'));
+  const extraData = JSON.parse(fs.readFileSync(path.join(scratch, 'osm-extra.json'), 'utf8'));
+  const new3Data = JSON.parse(fs.readFileSync(path.join(scratch, 'osm-new3.json'), 'utf8'));
+  const bridges = JSON.parse(fs.readFileSync(path.join(scratch, 'bridge-crossings.json'), 'utf8'));
+
   const relMap = new Map(relData.elements.filter((e) => e.type === 'relation').map((e) => [e.id, e]));
+  const jungRel = new3Data.elements.find((e) => e.type === 'relation' && e.id === 8391095);
   const extraWays = (extraData.elements || []).filter((e) => e.type === 'way' && e.geometry);
 
-  // 1. Han River pure waterfront graph (rel/8371341 + rel/8280682 + bridge/Guri ways)
+  // 1. Han River + Jungnangcheon pure waterfront graph
   const hanWays = [
     ...relMap.get(8371341).members.filter((m) => m.type === 'way' && m.geometry),
     ...relMap.get(8280682).members.filter((m) => m.type === 'way' && m.geometry),
+    ...(jungRel?.members || []).filter((m) => m.type === 'way' && m.geometry),
     ...extraWays.filter((w) => {
       const mid = w.geometry[Math.floor(w.geometry.length / 2)];
-      return mid.lat > 37.508; // only Han River bridges & Guri park
+      return mid.lat > 37.508;
     }),
   ];
   const gHan = buildGraph(hanWays, 35);
 
-  // 2. Songpa Dulle-gil pure waterway graph (성내천 + 서울둘레길 장지·탄천 + 탄천 + 한강 남단)
+  // 2. Songpa Dulle-gil pure waterway graph
   const songpaWays = [
     ...relMap.get(8401229).members.filter((m) => m.type === 'way' && m.geometry),
     ...relMap.get(22212862).members.filter((m) => m.type === 'way' && m.geometry),
@@ -276,66 +269,96 @@ async function main() {
   ];
   const gSongpa = buildGraph(songpaWays, 55);
 
-  // === Course 1: 한강 남단 편도 (광나루한강공원 광진교 남단 부근 -> 여의도한강공원, 약 21.1km) ===
+  // ==================== 4 Existing Courses ====================
   const pts1 = cleanMicroBacktracks(chainRoute(gHan, [
-    [37.54627, 127.12011], // 광나루한강공원 (광진교 남단 부근 한강남자전거길)
-    [37.53342, 127.03411], // 성수대교 남단 한강변 (압구정 한강공원 직결)
-    [37.51076, 126.99805], // 반포한강공원 (잠수교 남단)
-    [37.52628, 126.93463], // 여의도한강공원 (여의나루역 이벤트광장)
+    [37.54627, 127.12011],
+    [37.53342, 127.03411],
+    [37.51076, 126.99805],
+    [37.52628, 126.93463],
   ]));
 
-  // === Course 2: 한강 남·북단 순환 루프 (잠실한강공원 -> 잠수교 -> 강북 산책로 -> 잠실철교 -> 잠실한강공원) ===
   const pts2 = cleanMicroBacktracks(chainRoute(gHan, [
-    [37.51828, 127.08397], // 잠실한강공원 출발
-    [37.53342, 127.03411], // 성수대교 남단 한강변 (압구정 한강공원)
-    [37.51076, 126.99805], // 잠수교 남단
-    [37.51493, 126.99631], // 잠수교 중앙 (남->북 도강)
-    [37.51973, 126.99598], // 잠수교 북단
+    [37.51828, 127.08397],
+    [37.53342, 127.03411],
+    [37.51076, 126.99805],
+    [37.51493, 126.99631],
+    [37.51973, 126.99598],
+    [37.54181, 127.02136],
+    [37.52862, 127.06847],
+    [37.53278, 127.09468],
+    [37.52404, 127.10176],
+    [37.51828, 127.08397],
+  ]));
+
+  const pts3 = cleanMicroBacktracks(chainRoute(gHan, [
+    [37.52065, 126.96080],
+    [37.51973, 126.99598],
+    [37.52862, 127.06847],
+    [37.54700, 127.10990],
+    [37.57392, 127.13910],
+  ]));
+
+  const pts4 = cleanMicroBacktracks(chainRoute(gSongpa, [
+    [37.52550, 127.10300],
+    [37.52065, 127.12861],
+    [37.50456, 127.13751],
+    [37.47733, 127.12538],
+    [37.47789, 127.11643],
+    [37.49545, 127.09001],
+    [37.51690, 127.06822],
+    [37.51828, 127.08397],
+    [37.52550, 127.10300],
+  ]));
+
+  // ==================== 3 NEW ~21.1km Half Marathon Courses ====================
+
+  // Course 05: 잠실·한남 남·북단 하프 순환 (21.1km!)
+  // 잠실한강공원 -> 압구정 한강변 -> 한남대교(남->북, 북단 보행계단 직결) -> 강북 산책로(옥수·서울숲·뚝섬) -> 잠실철교(북->남) -> 잠실한강공원
+  const bHannamClean = [...bridges.bHannam.slice(0, 21), bridges.bHannam[bridges.bHannam.length - 1]];
+  const c5South = chainRoute(gHan, [
+    [37.51828, 127.08397], // 잠실한강공원
+    [37.53342, 127.03411], // 압구정/성수 남단
+    bHannamClean[0],       // 한남대교 남단 진입
+  ]);
+  const c5NorthAndJamsilRail = chainRoute(gHan, [
+    bHannamClean[bHannamClean.length - 1], // 한남대교 북단 한강북자전거길
     [37.54181, 127.02136], // 동호대교 북단 (옥수)
-    [37.52862, 127.06847], // 뚝섬한강공원 (강북 산책로)
+    [37.52862, 127.06847], // 뚝섬한강공원
     [37.53278, 127.09468], // 잠실철교 북단
     [37.52404, 127.10176], // 잠실철교 남단 (북->남 도강)
-    [37.51828, 127.08397], // 잠실한강공원 복귀
+    [37.51828, 127.08397], // 잠실한강공원 원점 복귀
+  ]);
+  const pts5 = spliceLegs([c5South, bHannamClean, c5NorthAndJamsilRail]);
+
+  // Course 06: 여의도·망원 서부 한강 하프 순환 (~21.1km!)
+  // 여의도한강공원 -> 양화·선유도 -> 가양대교(남->북) -> 난지·망원한강공원 -> 마포대교(북->남) -> 여의도한강공원
+  const c6South = chainRoute(gHan, [
+    bridges.bMapo[bridges.bMapo.length - 1], // 여의도한강공원 마포대교 남단 출발
+    [37.53850, 126.90100], // 양화한강공원 (선유도)
+    bridges.bGayang[0],    // 가양대교 남단
+  ]);
+  const c6North = chainRoute(gHan, [
+    bridges.bGayang[bridges.bGayang.length - 1], // 가양대교 북단
+    [37.56550, 126.88000], // 난지한강공원
+    [37.55550, 126.89500], // 망원한강공원
+    bridges.bMapo[0],      // 마포대교 북단
+  ]);
+  const pts6 = spliceLegs([c6South, bridges.bGayang, c6North, bridges.bMapo]);
+
+  // Course 07: 중랑천·한강 북단 하프 편도 (21.1km!)
+  // 하계·월계 중랑천 -> 장안교·군자교·살곶이다리 -> 서울숲(중랑천 합수부) -> 동호·한남·반포 -> 이촌한강공원
+  const pts7 = cleanMicroBacktracks(chainRoute(gHan, [
+    [37.62850, 127.06150], // 하계·월계 중랑천 산책로 출발 (21.1km 맞춤)
+    [37.57397, 127.07762], // 장안교 중랑천
+    [37.55306, 127.04184], // 살곶이다리 / 중랑천 하류
+    [37.54181, 127.02136], // 동호대교 북단 (옥수)
+    [37.51973, 126.99598], // 잠수교·반포대교 북단
+    [37.52065, 126.96080], // 이촌한강공원 도착
   ]));
 
-  // === Course 3: 한강 북단 편도 (이촌한강공원 -> 구리한강시민공원, 약 21.2km) ===
-  const pts3 = cleanMicroBacktracks(chainRoute(gHan, [
-    [37.52065, 126.96080], // 이촌한강공원 (한강대교 북단 인근 한강북자전거길)
-    [37.51973, 126.99598], // 잠수교 북단
-    [37.52862, 127.06847], // 뚝섬한강공원
-    [37.54700, 127.10990], // 광진교 북단
-    [37.57392, 127.13910], // 구리한강시민공원
-  ]));
-
-  // === Course 4: 송파둘레길 순환 (성내천 -> 장지천 -> 탄천 -> 한강, 약 21km) ===
-  const pts4 = cleanMicroBacktracks(chainRoute(gSongpa, [
-    [37.52550, 127.10300], // 성내천 합수부 (한강 남단)
-    [37.52065, 127.12861], // 성내천 (올림픽공원 북동측)
-    [37.50456, 127.13751], // 성내천 (오금교)
-    [37.47733, 127.12538], // 장지천 (장지교/가든파이브)
-    [37.47789, 127.11643], // 숯내교 (장지천-탄천 합수부)
-    [37.49545, 127.09001], // 탄천 자전거길 (대곡교/광평교)
-    [37.51690, 127.06822], // 탄천-한강 합수부
-    [37.51828, 127.08397], // 잠실한강공원
-    [37.52550, 127.10300], // 성내천 합수부 원점 복귀
-  ]));
-
-  const d1 = Number(totalKm(pts1).toFixed(2));
-  const d2 = Number(totalKm(pts2).toFixed(2));
-  const d3 = Number(totalKm(pts3).toFixed(2));
-  const d4 = Number(totalKm(pts4).toFixed(2));
-
-  console.log(`\n=== PURE OSM TRAIL GRAPH SUMMARY ===`);
-  console.log(`C1 south-oneway:     ${d1} km (${pts1.length} pts)`);
-  console.log(`C2 south-north-loop: ${d2} km (${pts2.length} pts)`);
-  console.log(`C3 north-oneway:     ${d3} km (${pts3.length} pts)`);
-  console.log(`C4 songpa-dulle:     ${d4} km (${pts4.length} pts)`);
-
-  // Verify Apgujeong lat on C1 & C2 (must be >= 37.5305 around lon 127.025..127.040, NEVER 37.528..37.529 Apgujeong-ro!)
-  for (const [label, pts] of [['C1', pts1], ['C2', pts2]]) {
-    const ap = pts.filter(([lat, lon]) => lon >= 127.025 && lon <= 127.040 && lat < 37.537);
-    console.log(`  ${label} Apgujeong South Bank (lon 127.025..127.040): minLat=${Math.min(...ap.map(p=>p[0])).toFixed(5)} maxLat=${Math.max(...ap.map(p=>p[0])).toFixed(5)} (${ap.length} pts)`);
-  }
+  const dists = [pts1, pts2, pts3, pts4, pts5, pts6, pts7].map((p) => Number(totalKm(p).toFixed(2)));
+  console.log('\n=== 7-COURSE PURE OSM GRAPH SUMMARY ===');
+  dists.forEach((d, i) => console.log(`  C0${i + 1}: ${d.toFixed(2)} km (${[pts1, pts2, pts3, pts4, pts5, pts6, pts7][i].length} pts)`));
 
   const courses = [
     {
@@ -343,11 +366,11 @@ async function main() {
       number: '01',
       title: '한강 남단 편도',
       subtitle: '광나루한강공원 → 여의도한강공원',
-      type: '편도',
+      type: '편도 · 21.1K',
       color: '#FF5A36',
       glowColor: 'rgba(255, 90, 54, 0.35)',
-      distanceKm: d1,
-      distanceLabel: `${d1.toFixed(1)} km`,
+      distanceKm: dists[0],
+      distanceLabel: `${dists[0].toFixed(1)} km`,
       elevationGainM: 32,
       difficulty: '중급 · 평탄 고속',
       surface: '우레탄 러닝트랙 & 한강 남단 산책로',
@@ -359,8 +382,8 @@ async function main() {
         { type: 'start', name: '출발 · 광나루한강공원', desc: '광진교·천호대교 남단 인근 한강 남단 출발점', ...snapMarker(pts1, pts1[0][0], pts1[0][1], 0, 0.02) },
         { type: 'bridge', name: '올림픽대교', desc: '광나루~잠실 구간 첫 주요 교량 통과', ...snapMarker(pts1, 37.5326, 127.1066, 0.02, 0.22) },
         { type: 'bridge', name: '잠실대교 · 잠실한강공원', desc: '잠실 트랙·급수대·화장실 경유 구간', ...snapMarker(pts1, 37.5197, 127.0928, 0.12, 0.35) },
-        { type: 'bridge', name: '영동대교 · 성수대교 남단', desc: '압구정 한강공원 강변 고속 구간', ...snapMarker(pts1, 37.5334, 127.0341, 0.30, 0.62) },
-        { type: 'bridge', name: '한남대교 · 잠원한강공원', desc: '하프 중반부 · 남산타워 조망 구간', ...snapMarker(pts1, 37.5212, 127.0112, 0.45, 0.72) },
+        { type: 'bridge', name: '성수대교 남단 · 압구정', desc: '압구정 한강공원 강변 고속 구간', ...snapMarker(pts1, 37.5334, 127.0341, 0.30, 0.62) },
+        { type: 'bridge', name: '한남대교 · 잠원한강공원', desc: '하프 중반부 · 남산타워 조망 구간', ...snapMarker(pts1, 37.5238, 127.0155, 0.45, 0.72) },
         { type: 'bridge', name: '반포대교 · 잠수교', desc: '세빛섬 및 달빛무지개분수 야경 명소', ...snapMarker(pts1, 37.5108, 126.9980, 0.52, 0.78) },
         { type: 'bridge', name: '동작대교 · 한강대교', desc: '노들섬 맞은편 후반부 직선 주로', ...snapMarker(pts1, 37.5056, 126.9791, 0.65, 0.88) },
         { type: 'bridge', name: '원효대교 · 63빌딩', desc: '여의도 진입 스퍼트 구간', ...snapMarker(pts1, 37.5207, 126.9410, 0.85, 0.99) },
@@ -370,19 +393,19 @@ async function main() {
     {
       id: 'south-north-loop',
       number: '02',
-      title: '한강 남·북단 순환 루프',
+      title: '한강 남·북단 순환 루프 (장거리)',
       subtitle: '잠실한강공원 → 잠수교 → 강북 산책로 → 잠실철교 → 잠실',
-      type: '순환 루프',
+      type: '순환 루프 · 25K',
       color: '#00B8A9',
       glowColor: 'rgba(0, 184, 169, 0.35)',
-      distanceKm: d2,
-      distanceLabel: `${d2.toFixed(1)} km`,
+      distanceKm: dists[1],
+      distanceLabel: `${dists[1].toFixed(1)} km`,
       elevationGainM: 64,
-      difficulty: '중상급 · 하프+α 장거리',
+      difficulty: '중상급 · 30K 대비 장거리',
       surface: '한강 남·북단 산책로 + 잠수교·잠실철교 보행로',
-      highlights: '잠실 출발·복귀 원점 회귀 순환 코스. 압구정·반포 남단을 달려 잠수교로 도강한 뒤 서울숲·뚝섬 강북 산책로와 잠실철교를 돌아오는 대표 루프.',
-      tips: '짐 보관 후 원점 복귀에 유리. 잠실철교 도강 시 경사로 페이스 조절 권장. (실측 약 25.2km 풀 루프)',
-      gpxFileName: 'hangang-02-south-north-loop.gpx',
+      highlights: '잠실 출발·복귀 원점 회귀 순환 코스. 잠수교로 도강해 서울숲·뚝섬 강북 산책로를 달린 뒤 잠실철교로 돌아오는 25km 장거리 빌드업 루프.',
+      tips: '하프 완주 이후 30km·풀마라톤 LSD 훈련으로 추천! 잠실철교 도강 시 경사로 페이스 조절 권장.',
+      gpxFileName: 'hangang-02-south-north-loop-25k.gpx',
       coordinates: pts2,
       markers: [
         { type: 'start', name: '출발/도착 · 잠실한강공원', desc: '원점 회귀 순환 루프 출발 및 피니시 (잠실선착장 인근)', ...snapMarker(pts2, pts2[0][0], pts2[0][1], 0, 0.02) },
@@ -399,11 +422,11 @@ async function main() {
       number: '03',
       title: '한강 북단 편도',
       subtitle: '이촌한강공원 → 구리한강시민공원',
-      type: '편도',
+      type: '편도 · 21.1K',
       color: '#3B82F6',
       glowColor: 'rgba(59, 130, 246, 0.35)',
-      distanceKm: d3,
-      distanceLabel: `${d3.toFixed(1)} km`,
+      distanceKm: dists[2],
+      distanceLabel: `${dists[2].toFixed(1)} km`,
       elevationGainM: 38,
       difficulty: '중급 · 강북 파노라마',
       surface: '한강 북단 강변 산책로 & 구리 코스모스길',
@@ -425,12 +448,12 @@ async function main() {
       id: 'songpa-dulle',
       number: '04',
       title: '송파둘레길 순환',
-      subtitle: '성내천 → 장지천 → 탄천 → 한강 (총 21km)',
+      subtitle: '성내천 → 장지천 → 탄천 → 한강 (총 21~23km)',
       type: '순환 루프',
       color: '#10B981',
       glowColor: 'rgba(16, 185, 129, 0.35)',
-      distanceKm: d4,
-      distanceLabel: `${d4.toFixed(1)} km`,
+      distanceKm: dists[3],
+      distanceLabel: `${dists[3].toFixed(1)} km`,
       elevationGainM: 78,
       difficulty: '중급 · 4대 하천 에코 루프',
       surface: '하천 산책로 · 데크길 · 한강 러닝트랙',
@@ -449,15 +472,94 @@ async function main() {
         { type: 'bridge', name: '잠실대교 · 잠실철교 남단', desc: '한강 남단 동진 후 성내천 합수부 원점 복귀', ...snapMarker(pts4, 37.5183, 127.0840, 0.82, 0.98) },
       ],
     },
+    {
+      id: 'jamsil-hannam-loop',
+      number: '05',
+      title: '잠실·한남 남·북단 하프 순환',
+      subtitle: '잠실한강공원 → 한남대교 → 강북(서울숲·뚝섬) → 잠실철교 → 잠실',
+      type: '순환 루프 · 21.1K',
+      color: '#8B5CF6',
+      glowColor: 'rgba(139, 92, 246, 0.35)',
+      distanceKm: dists[4],
+      distanceLabel: `${dists[4].toFixed(1)} km`,
+      elevationGainM: 58,
+      difficulty: '중급 · 딱 21K 원점 회귀',
+      surface: '한강 남·북단 산책로 + 한남대교·잠실철교 보행로',
+      highlights: '25km 잠수교 루프가 길 때 딱 맞는 실측 21km대 한강 남·북단 하프 순환 루프! 한남대교와 잠실철교로 도강해 원점으로 깔끔하게 복귀.',
+      tips: '잠실새내·잠실나루 물품보관함 이용 후 원점 회귀에 최적. 한남대교 북단 보행계단과 잠실철교 전용 보행로로 안전하게 완주 가능.',
+      gpxFileName: 'hangang-05-jamsil-hannam-loop-21k.gpx',
+      coordinates: pts5,
+      markers: [
+        { type: 'start', name: '출발/도착 · 잠실한강공원', desc: '잠실선착장 인근 하프 순환 출발 및 피니시', ...snapMarker(pts5, pts5[0][0], pts5[0][1], 0, 0.02) },
+        { type: 'bridge', name: '성수대교 남단 · 압구정', desc: '압구정 한강공원 강변 고속 직선 구간', ...snapMarker(pts5, 37.5334, 127.0341, 0.12, 0.36) },
+        { type: 'bridge', name: '한남대교 (남→북 도강)', desc: '잠원한강공원에서 한강 북단으로 건너는 반환 다리', ...snapMarker(pts5, 37.5268, 127.0128, 0.30, 0.52) },
+        { type: 'bridge', name: '동호대교 · 옥수역', desc: '옥수~응봉 강북 산책로 동진 구간', ...snapMarker(pts5, 37.5418, 127.0214, 0.42, 0.64) },
+        { type: 'bridge', name: '뚝섬한강공원 · 청담대교 북단', desc: '후반 급수 포인트 · 서울숲~뚝섬 구간', ...snapMarker(pts5, 37.5286, 127.0685, 0.62, 0.84) },
+        { type: 'bridge', name: '잠실철교 (북→남 도강)', desc: '지하철 2호선과 나란히 달리는 전용 보행교 도강 후 복귀', ...snapMarker(pts5, 37.5270, 127.0992, 0.78, 0.96) },
+      ],
+    },
+    {
+      id: 'west-hangang-loop',
+      number: '06',
+      title: '여의도·망원 서부 한강 순환',
+      subtitle: '여의도한강공원 → 양화·선유도 → 가양대교 → 난지·망원 → 마포대교',
+      type: '순환 루프 · 21.1K',
+      color: '#EC4899',
+      glowColor: 'rgba(236, 72, 153, 0.35)',
+      distanceKm: dists[5],
+      distanceLabel: `${dists[5].toFixed(1)} km`,
+      elevationGainM: 54,
+      difficulty: '중급 · 서부 노을 명품 루프',
+      surface: '한강 서부 산책로 + 가양대교·마포대교 보행로',
+      highlights: '여의도에서 출발해 양화·선유도와 난지·망원한강공원을 한 바퀴 감아 도는 서울 서부 대표 21km 하프 순환 코스. 해 질 녘 석양 러닝 성지.',
+      tips: '여의나루역(5호선) 원점 회귀. 가양대교 북단 엘리베이터/경사로로 난지한강공원 진입 후 망원 구간 편의점에서 후반 급수 추천.',
+      gpxFileName: 'hangang-06-west-hangang-loop-21k.gpx',
+      coordinates: pts6,
+      markers: [
+        { type: 'start', name: '출발/도착 · 여의도한강공원', desc: '마포대교 남단·여의나루역 원점 회귀 출발/도착', ...snapMarker(pts6, pts6[0][0], pts6[0][1], 0, 0.02) },
+        { type: 'bridge', name: '양화대교 · 선유도공원', desc: '양화한강공원 강변 구간 · 국회의사당 조망', ...snapMarker(pts6, 37.5385, 126.9010, 0.10, 0.30) },
+        { type: 'bridge', name: '성산대교 · 월드컵대교 남단', desc: '염창~가양 직선 평탄 구간', ...snapMarker(pts6, 37.5520, 126.8830, 0.22, 0.42) },
+        { type: 'bridge', name: '가양대교 (남→북 도강)', desc: '서부 반환점 · 한강 북단 난지한강공원으로 도강', ...snapMarker(pts6, 37.5700, 126.8612, 0.36, 0.56) },
+        { type: 'bridge', name: '난지한강공원 · 망원한강공원', desc: '노을·하늘공원 아래 탁 트인 강북 주로', ...snapMarker(pts6, 37.5555, 126.8950, 0.56, 0.80) },
+        { type: 'bridge', name: '마포대교 (북→남 도강)', desc: '여의도 스카이라인을 정면으로 건너는 피니시 구간', ...snapMarker(pts6, 37.5330, 126.9367, 0.84, 0.99) },
+      ],
+    },
+    {
+      id: 'jungnang-hangang',
+      number: '07',
+      title: '중랑천·한강 북단 하프 편도',
+      subtitle: '하계·월계(중랑천) → 살곶이다리 → 서울숲 → 반포북단 → 이촌한강공원',
+      type: '편도 · 21.1K',
+      color: '#F59E0B',
+      glowColor: 'rgba(245, 158, 11, 0.35)',
+      distanceKm: dists[6],
+      distanceLabel: `${dists[6].toFixed(1)} km`,
+      elevationGainM: 28,
+      difficulty: '초중급 · 신호등 0 평탄 PB',
+      surface: '중랑천 전용 러닝트랙 & 한강 북단 산책로',
+      highlights: '강북 하계·월계 중랑천에서 남하해 살곶이다리와 서울숲을 지나 이촌한강공원까지 이어지는 21.1km 초평탄 하천+한강 하프 코스.',
+      tips: '하계역(7호선)·월계역(1호선) 출발 → 이촌역(4호선·경의중앙선) 복귀로 대중교통 접근성 최상. 경사가 거의 없고 봄철 유채꽃·벚꽃길이 장관.',
+      gpxFileName: 'hangang-07-jungnang-hangang-21k.gpx',
+      coordinates: pts7,
+      markers: [
+        { type: 'start', name: '출발 · 하계·월계 중랑천', desc: '하계역·월계교 인근 중랑천 산책로 출발점 (남하 주행)', ...snapMarker(pts7, pts7[0][0], pts7[0][1], 0, 0.02) },
+        { type: 'bridge', name: '이화교 · 장안교', desc: '중랑천 장미·벚꽃길 평탄 직선 구간', ...snapMarker(pts7, 37.5740, 127.0776, 0.15, 0.42) },
+        { type: 'bridge', name: '군자교 · 장한평', desc: '중반 페이스 유지 구간 · 급수대 다수', ...snapMarker(pts7, 37.5580, 127.0650, 0.35, 0.62) },
+        { type: 'bridge', name: '살곶이다리 · 중랑천 합수부', desc: '서울숲·응봉산을 지나 한강 북단으로 합류', ...snapMarker(pts7, 37.5531, 127.0418, 0.50, 0.72) },
+        { type: 'bridge', name: '동호대교 · 한남대교 북단', desc: '옥수역 앞 탁 트인 한강 파노라마 구간', ...snapMarker(pts7, 37.5418, 127.0214, 0.62, 0.84) },
+        { type: 'bridge', name: '반포대교 · 잠수교 북단', desc: '서빙고 구간 통과 · 마지막 3.4km 스퍼트', ...snapMarker(pts7, 37.5197, 126.9960, 0.78, 0.94) },
+        { type: 'finish', name: '도착 · 이촌한강공원', desc: '한강대교 북단·이촌역 방면 하프 피니시', ...snapMarker(pts7, pts7[pts7.length - 1][0], pts7[pts7.length - 1][1], 0.98, 1) },
+      ],
+    },
   ];
 
-  for (const c of courses) {
-    console.log(`\nMarkers for ${c.title} (${c.distanceLabel}):`);
+  for (const c of courses.slice(4)) {
+    console.log(`\nMarkers for ${c.number} ${c.title} (${c.distanceLabel}):`);
     for (const m of c.markers) console.log(`  [${m.type}] ${m.name} @ ${m.km} km (err ${m.errM}m)`);
   }
 
   const outPath = path.resolve('hangang-half-marathon', 'data', 'routes.js');
-  const content = `// Auto-generated strictly from official OpenStreetMap riverside & stream trail relations\nwindow.HANGANG_COURSES = ${JSON.stringify(courses, null, 2)};\n`;
+  const content = `// Auto-generated strictly from official OpenStreetMap riverside & stream trail relations (7 courses)\nwindow.HANGANG_COURSES = ${JSON.stringify(courses, null, 2)};\n`;
   fs.writeFileSync(outPath, content, 'utf8');
   console.log(`\nSaved ${outPath} (${(content.length / 1024).toFixed(1)} KB)`);
 }

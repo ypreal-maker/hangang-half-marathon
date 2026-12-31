@@ -272,7 +272,7 @@
   function createAllCourseLayers() {
     courses.forEach((course) => {
       const group = L.layerGroup().addTo(map);
-      const isLoop = course.type === '순환 루프';
+      const isLoop = course.type.includes('순환');
 
       // Outer glow / casing polyline
       const casing = L.polyline(course.coordinates, {
@@ -353,7 +353,7 @@
       const { course, casing, line, arrowsLayer, kmLayer, markersList } = entry;
       const isSelected = id === state.activeCourseId;
       const isOverview = !hasSelection;
-      const isLoop = course.type === '순환 루프';
+      const isLoop = course.type.includes('순환');
 
       // Polyline styling
       if (isSelected) {
@@ -393,8 +393,8 @@
       // Direction arrows
       arrowsLayer.clearLayers();
       if (isSelected || isOverview) {
-        const spacingKm = isSelected ? 1.85 : 3.6;
-        const offsetKm = isSelected ? 1.0 : 2.1;
+        const spacingKm = isSelected ? 1.85 : 4.4;
+        const offsetKm = isSelected ? 1.0 : 2.3;
         const arrowPoints = sampleAlongPolyline(course.coordinates, spacingKm, offsetKm);
         arrowPoints.forEach((pt) => {
           L.marker([pt.lat, pt.lon], {
@@ -523,17 +523,28 @@
     const frac = idx / Math.max(1, total - 1);
     const base = 14.5;
     if (course.id === 'south-north-loop') {
-      // Gentle rise across Jamsugyo (~40%) and Jamsil Railway Bridge (~90%)
       const bridge1 = 6.5 * Math.exp(-(((frac - 0.41) / 0.03) ** 2));
       const bridge2 = 12.0 * Math.exp(-(((frac - 0.91) / 0.03) ** 2));
       return (base + bridge1 + bridge2 + Math.sin(frac * Math.PI * 6) * 1.4).toFixed(1);
     }
+    if (course.id === 'jamsil-hannam-loop') {
+      const bridge1 = 11.5 * Math.exp(-(((frac - 0.37) / 0.03) ** 2));
+      const bridge2 = 12.0 * Math.exp(-(((frac - 0.89) / 0.03) ** 2));
+      return (base + bridge1 + bridge2 + Math.sin(frac * Math.PI * 6) * 1.2).toFixed(1);
+    }
+    if (course.id === 'west-hangang-loop') {
+      const bridge1 = 12.5 * Math.exp(-(((frac - 0.44) / 0.035) ** 2));
+      const bridge2 = 11.0 * Math.exp(-(((frac - 0.94) / 0.03) ** 2));
+      return (base + bridge1 + bridge2 + Math.sin(frac * Math.PI * 5) * 1.1).toFixed(1);
+    }
+    if (course.id === 'jungnang-hangang') {
+      // Gentle downstream descent from Wolgye/Hagye (25m) to Han River (14m)
+      return (25.0 - 10.5 * frac + Math.sin(frac * Math.PI * 6) * 1.0).toFixed(1);
+    }
     if (course.id === 'songpa-dulle') {
-      // Gentle rise up Seongnaecheon & Jangji Park ridge (~35%), descending down Tancheon
       const ridge = 18.0 * Math.exp(-(((frac - 0.34) / 0.16) ** 2));
       return (base + ridge + Math.sin(frac * Math.PI * 8) * 1.2).toFixed(1);
     }
-    // Flat Han River park paths (~14m - 19m)
     return (base + 1.8 * Math.sin(frac * Math.PI * 5) + 1.2 * Math.cos(frac * Math.PI * 3)).toFixed(1);
   }
 
