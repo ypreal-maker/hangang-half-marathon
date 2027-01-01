@@ -550,11 +550,11 @@
       const bridgeBack = 12.0 * Math.exp(-(((frac - 0.62) / 0.03) ** 2));
       return (base + bridgeOut + bridgeBack + Math.sin(frac * Math.PI * 6) * 1.0).toFixed(1);
     }
-    if (course.id === 'jangja-gwangjin-jamsilrail-21k') {
+    if (course.id === 'jangja-gwangjin-jamsilrail-real' || course.id === 'jangja-gwangjin-jamsilbridge-21k') {
       const jangjaStart = 7.0 * Math.exp(-(((frac - 0.03) / 0.06) ** 2));
       const jangjaEnd = 7.0 * Math.exp(-(((frac - 0.97) / 0.06) ** 2));
-      const gwangjin = 10.5 * Math.exp(-(((frac - 0.36) / 0.03) ** 2));
-      const jamsilRail = 12.0 * Math.exp(-(((frac - 0.54) / 0.03) ** 2));
+      const gwangjin = 10.5 * Math.exp(-(((frac - 0.34) / 0.03) ** 2));
+      const jamsilRail = 12.0 * Math.exp(-(((frac - 0.56) / 0.03) ** 2));
       return (base + jangjaStart + jangjaEnd + gwangjin + jamsilRail + Math.sin(frac * Math.PI * 5) * 0.9).toFixed(1);
     }
     if (course.id === 'songpa-dulle') {
