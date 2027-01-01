@@ -1,13 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-// Personalized Guri Half Marathon Route Builder (Courses 08, 09, 10)
-//   08. 구리·잠실철교 무신호 하프 (21.1 km, 왕복, 일반도로 횡단보도 0개)
-//   09. 장자호수·광진교·잠실철교 실주 완성판 (19.2 km 공원 기준 / 집 왕복 약 21.3 km)
-//       — Built directly from actual 2027-01-01 run GPS (privacy-trimmed at Jangja Lake Park,
-//         fixing the 1.13km Jamsil Rail Bridge south ramp search loop into a direct ramp climb!)
+// Personalized Guri Half Marathon Route Builder (Single Final Course: 10)
 //   10. 장자호수·광진교·잠실대교·잠실철교 21.1K 딱맞춤 (21.1 km 공원 원점 회귀)
-//       — Identical to Course 09 + flat 950m Jamsil Hangang Park water-refill turnaround to Jamsil Bridge South!
+//       — Built from actual half-marathon GPS (privacy-trimmed at Jangja Lake Park),
+//         routing along the waterfront Han River park promenade (잠실나루나들목 수변 산책로,
+//         completely off Olympic-daero/Jamsil-daegyo JC) to 잠실대교 남단 turnaround,
+//         then directly into 잠실철교 남단 승강기 (elevator) and back across 잠실철교!
 
 function haversineM(a, b) {
   const R = 6371000;
@@ -200,6 +199,26 @@ function spliceLegs(legs, epsDeg = 0.00003) {
   return cleanMicroBacktracks(simplifyDP(rounded, epsDeg));
 }
 
+function trimPolylineToMeters(pts, targetM) {
+  if (pts.length < 2) return pts;
+  const out = [pts[0]];
+  let cum = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const seg = haversineM(pts[i - 1], pts[i]);
+    if (cum + seg >= targetM) {
+      const t = seg === 0 ? 0 : (targetM - cum) / seg;
+      out.push([
+        pts[i - 1][0] + t * (pts[i][0] - pts[i - 1][0]),
+        pts[i - 1][1] + t * (pts[i][1] - pts[i - 1][1]),
+      ]);
+      return out;
+    }
+    out.push(pts[i]);
+    cum += seg;
+  }
+  return out;
+}
+
 function snapMarker(pts, lat, lon, minFrac = 0, maxFrac = 1) {
   const startI = Math.floor((pts.length - 1) * minFrac);
   const endI = Math.min(pts.length - 2, Math.ceil((pts.length - 1) * maxFrac));
@@ -235,10 +254,19 @@ async function main() {
   const scratch = 'C:/Users/yptym/.gemini/antigravity/brain/def93f5b-f254-4399-9962-8f040aea8688/scratch';
   const relData = JSON.parse(fs.readFileSync(path.join(scratch, 'osm-relations.json'), 'utf8'));
   const extraData = JSON.parse(fs.readFileSync(path.join(scratch, 'osm-extra.json'), 'utf8'));
+  const jamsilOsm = JSON.parse(fs.readFileSync(path.join(scratch, 'jamsil_park_osm.json'), 'utf8'));
   const todayPts = JSON.parse(fs.readFileSync(path.join(scratch, 'today-25575425637-pts.json'), 'utf8'));
 
   const relMap = new Map(relData.elements.filter((e) => e.type === 'relation').map((e) => [e.id, e]));
   const extraWays = (extraData.elements || []).filter((e) => e.type === 'way' && e.geometry);
+  const wayById = new Map(jamsilOsm.elements.filter((e) => e.type === 'way' && e.geometry).map((w) => [w.id, w]));
+
+  const getWayPts = (id, rev = false) => {
+    const w = wayById.get(id);
+    if (!w) throw new Error(`Missing OSM way/${id}`);
+    const pts = w.geometry.map((p) => [p.lat, p.lon]);
+    return rev ? pts.reverse() : pts;
+  };
 
   const hanWays = [
     ...relMap.get(8371341).members.filter((m) => m.type === 'way' && m.geometry),
@@ -250,24 +278,8 @@ async function main() {
   ];
   const gHan = buildGraph(hanWays, 35);
 
-  // ==================== Course 08: 구리·잠실철교 무신호 하프 (21.1km, 승강기 직결) ====================
-  // Uses 잠실철교 남단 승강기 (37.52449, 127.10146) since the stairs are closed!
-  const railNorthToElev = todayPts.slice(888, 995).map((p) => [p.lat, p.lon]).reverse(); // 북단 -> 잠실철교 -> 남단 승강기
-  const c8North = chainRoute(gHan, [
-    [37.57755, 127.14910], // 구리한강시민공원 코스모스광장 (왕복 딱 21.1km 맞춤)
-    [37.54700, 127.10990], // 광진교 북단 통과
-    railNorthToElev[0],    // 잠실철교 북단 진입
-  ]);
-  const c8South = chainRoute(gHan, [
-    railNorthToElev[railNorthToElev.length - 1], // 잠실철교 남단 승강기 하부
-    [37.51828, 127.08397], // 잠실한강공원 (잠실선착장 10.55km 반환점)
-  ]);
-  const c8Out = spliceLegs([c8North, railNorthToElev, c8South], 0.00003);
-  const pts8 = [...c8Out, ...c8Out.slice(0, -1).reverse()];
-  const d8 = Number(totalKm(pts8).toFixed(2));
-
-  // ==================== Extract Cleaned Real GPS Track (Privacy-Safe, Park-to-Park) ====================
-  // Privacy rule: trim strictly at Jangja Lake Park (near Atelier 05, all lat <= 37.5856!)
+  // ==================== Extract Privacy-Safe Park-to-Park Real GPS Base ====================
+  // Trim strictly at Jangja Lake Park (near Atelier 05, all lat <= 37.5856)
   const endPt = todayPts[todayPts.length - 1];
   let iParkStart = 86;
   let bestD = Infinity;
@@ -276,131 +288,102 @@ async function main() {
     if (d < bestD) { bestD = d; iParkStart = i; }
   }
 
-  // Real GPS segment A: 장자호수공원(아뜰리에) -> 521생태체험장 -> 서측 토끼굴 -> 구리리틀야구장 -> 광진교 남측 무횡단보도 직결!
+  // Real GPS segment A: 장자호수공원(아뜰리에) -> 521생태체험장 -> 서측 토끼굴 -> 구리리틀야구장 -> 광진교 남측 무횡단보도 직결
   const iAfterGwangjin = todayPts.findIndex((p, i) => i > 550 && p.lat < 37.5418);
   const segParkToGwangjinS = todayPts.slice(iParkStart, iAfterGwangjin + 1).map((p) => [p.lat, p.lon]);
   const gwangjinSouthPt = segParkToGwangjinS[segParkToGwangjinS.length - 1];
 
-  // Real GPS segment C (from exact elevator entry idx 886 -> bridge deck -> North Bank -> 구리리틀야구장 -> 장자호수공원!)
-  // idx 886 = (37.52451, 127.10149) 잠실철교 남단 승강기 하부 입구 -> 승강기 탑승 -> 잠실철교 보행로 직진!
+  // Real GPS segment C: 잠실철교 남단 승강기 하부 입구(idx 886) -> 승강기 탑승 -> 잠실철교 보행로 -> 강북 -> 장자호수공원
   const segElevToParkEnd = todayPts.slice(886).map((p) => [p.lat, p.lon]);
-  const elevatorSouthPt = segElevToParkEnd[0]; // [37.52451, 127.10149]
 
-  // Clean OSM Han River South Bank segment B: 광나루한강공원 -> 성내천·한강 합수부 -> 잠실철교 남단 승강기 직결!
-  // Zero blocked stairs! Goes straight along riverside track to 잠실철교 남단 승강기!
-  const segGwangjinToElev = chainRoute(gHan, [
-    gwangjinSouthPt,
-    [37.52600, 127.10460], // 성내천·한강 합수부 직전 한강남자전거길
-    [37.52485, 127.10235], // 성내천 합수부 보행교
-    elevatorSouthPt,       // 잠실철교 남단 승강기 하부 직결!
-  ]);
-
-  // Course 09: Direct cleaned real track via 잠실철교 남단 승강기 (공원 왕복 ~19.0km / 집 왕복 ~21.1km!)
-  const pts9 = spliceLegs([segParkToGwangjinS, segGwangjinToElev, segElevToParkEnd], 0.000035);
-  const d9 = Number(totalKm(pts9).toFixed(2));
-
-  // Verify privacy: NO point north of 37.5860 (Jangja Lake Park boundary)
-  const maxLat9 = Math.max(...pts9.map((p) => p[0]));
-  if (maxLat9 > 37.5860) throw new Error(`Privacy guard triggered! maxLat9=${maxLat9}`);
-
-  // ==================== Course 10: 오늘 실주 교정판 + 잠실대교 21.1K 딱맞춤 (승강기 직결) ====================
-  // Same as Course 09, passing right under 잠실철교 남단 승강기 to 잠실대교 남단(잠실한강공원 급수/반환) and straight back to 잠실철교 남단 승강기!
-  const turnPt10 = [37.51940, 127.09130]; // 잠실대교 남단 서측 잠실한강공원 (공원 출발·도착 딱 21.1km 맞춤!)
-  const segToJamsilBridge = chainRoute(gHan, [
+  // Clean south bank segment B1: 광진교 남단 -> 광나루한강공원 -> 성내천 합수부 동측 보행·자전거교 진입 (37.52460, 127.10221)
+  const seongnaeEastPt = [37.52460, 127.10221];
+  const segGwangjinToSeongnae = chainRoute(gHan, [
     gwangjinSouthPt,
     [37.52600, 127.10460],
-    elevatorSouthPt,
-    turnPt10,
+    seongnaeEastPt,
   ]);
-  const segJamsilBridgeToElev = chainRoute(gHan, [
-    turnPt10,
-    elevatorSouthPt, // 잠실철교 남단 승강기 직결!
-  ]);
-  const pts10 = spliceLegs([segParkToGwangjinS, segToJamsilBridge, segJamsilBridgeToElev, segElevToParkEnd], 0.000035);
+
+  // Clean Waterfront Promenade Spur: 성내천 합수부 동측 -> 성내천 보행·자전거교 -> 잠실나루나들목 한강 수변 초록 공원 산책로 -> 잠실대교 남단
+  // Uses strictly waterfront footpaths (way/883763443 + way/867123108 + way/867123106 + way/883763439 + way/883763440 + way/868252973 + way/939392359)
+  // Completely off Olympic-daero / Jamsil-daegyo JC!
+  const w867123108Rev = getWayPts(867123108, true).slice(2); // starts cleanly at shared node [37.5223657, 127.0984531]
+  const w868252973Short = getWayPts(868252973, false).slice(0, 2).reverse(); // [37.5206126, 127.0950554] -> [37.5203062, 127.094445]
+  const fullWaterfrontOut = spliceLegs(
+    [
+      getWayPts(1279543743, true), // 37.52460,127.10221 -> 37.52445,127.10209
+      getWayPts(472294448, true),  // 성내천 보행·자전거교 (37.52445,127.10209 -> 37.52362,127.10143)
+      getWayPts(865185853, true).slice(0, 3), // 37.52362,127.10143 -> 37.52345,127.10121
+      getWayPts(883763443, true),  // 수변 산책로 동측 (37.52347,127.10114 -> 37.52237,127.09845)
+      w867123108Rev,               // 잠실나루나들목 수변 산책로 (37.52237,127.09845 -> 37.52184,127.09638)
+      getWayPts(867123106, true),  // 37.52184,127.09638 -> 37.52175,127.09601
+      getWayPts(883763439, false), // 수변 산책로 서측 (37.52175,127.09601 -> 37.52071,127.09499)
+      getWayPts(883763440, false), // 37.52071,127.09499 -> 37.52061,127.09506
+      w868252973Short,             // 37.52061,127.09506 -> 37.52031,127.09444 (잠실대교 하부 진입)
+      getWayPts(939392359, true),  // 잠실대교 하부 통과 -> 잠실한강공원 수변
+    ],
+    0.000012
+  );
+
+  // Clean final spur into 잠실철교 남단 승강기 on return: 성내천 동측 합수부 -> way/531414192 -> 승강기 하부 (37.52451, 127.10149)
+  const segSeongnaeToElev = getWayPts(531414192, false); // [37.52463,127.10217] -> [37.52442,127.10144]
+
+  // Measure base distance without turnaround to calibrate exact 21.12 km half marathon!
+  const basePts = spliceLegs([segParkToGwangjinS, segGwangjinToSeongnae, segSeongnaeToElev, segElevToParkEnd], 0.000035);
+  const baseKm = totalKm(basePts);
+  const neededOneWayM = Math.max(200, ((21.13 - baseKm) / 2) * 1000);
+  const waterfrontOut = trimPolylineToMeters(fullWaterfrontOut, neededOneWayM);
+  const waterfrontBack = waterfrontOut.slice(0, -1).reverse();
+  const turnPt = waterfrontOut[waterfrontOut.length - 1];
+
+  const pts10 = spliceLegs(
+    [
+      segParkToGwangjinS,
+      segGwangjinToSeongnae,
+      waterfrontOut,
+      waterfrontBack,
+      segSeongnaeToElev,
+      segElevToParkEnd,
+    ],
+    0.000025
+  );
   const d10 = Number(totalKm(pts10).toFixed(2));
 
-  console.log('\n=== PERSONALIZED 3-COURSE GURI EDITION (08, 09, 10) ===');
-  console.log(`  C08 (구리·잠실철교 무신호 왕복):            ${d8.toFixed(2)} km (${pts8.length} pts)`);
-  console.log(`  C09 (오늘 실주 교정 직결 · 집 왕복 21.3K):   ${d9.toFixed(2)} km (${pts9.length} pts) | maxLat=${maxLat9.toFixed(5)}`);
-  console.log(`  C10 (오늘 실주 교정 + 잠실대교 21.1K 맞춤):  ${d10.toFixed(2)} km (${pts10.length} pts)`);
+  // Verify privacy: NO point north of 37.5860 (Jangja Lake Park boundary)
+  const maxLat10 = Math.max(...pts10.map((p) => p[0]));
+  if (maxLat10 > 37.5860) throw new Error(`Privacy guard triggered! maxLat10=${maxLat10}`);
+
+  console.log('\n=== PERSONALIZED SINGLE-COURSE GURI HALF EDITION (Course 10) ===');
+  console.log(`  Base park loop (no spur):   ${baseKm.toFixed(2)} km`);
+  console.log(`  Waterfront spur one-way:    ${(totalKm(waterfrontOut)).toFixed(3)} km (turn at ${turnPt[0].toFixed(5)}, ${turnPt[1].toFixed(5)})`);
+  console.log(`  C10 Final Total Distance:   ${d10.toFixed(2)} km (${pts10.length} pts) | maxLat=${maxLat10.toFixed(5)}`);
 
   const courses = [
-    {
-      id: 'guri-jamsilrail-21k',
-      number: '08',
-      title: '구리·잠실철교 무신호 하프',
-      subtitle: '구리한강시민공원 → 잠실철교(차 0대) → 잠실한강공원 반환(10.55km)',
-      type: '왕복 · 21.1K 무신호',
-      color: '#06B6D4',
-      glowColor: 'rgba(6, 182, 212, 0.35)',
-      distanceKm: d8,
-      distanceLabel: `${d8.toFixed(1)} km`,
-      elevationGainM: 42,
-      difficulty: '중급 · 일반도로 횡단보도 0개',
-      surface: '구리·강북 한강 산책로 + 잠실철교 보행전용교',
-      highlights: '구리한강시민공원 진입 후 완주까지 일반 차도 횡단보도·신호 대기 0회! 차가 아예 안 다니는 잠실철교만 건너 잠실한강공원(10.55km)에서 반환하는 딱 21.1km 원점 회귀 코스.',
-      tips: '잠실철교는 100% 차량 분리 입체 연결. 잠실한강공원 편의점·음수대에서 반환 급수 후 복귀 추천.',
-      gpxFileName: 'hangang-08-guri-jamsilrail-21k.gpx',
-      coordinates: pts8,
-      markers: [
-        { type: 'start', name: '출발/도착 · 구리한강시민공원', desc: '코스모스광장 한강북자전거길 원점 회귀 (무신호 21.1km)', ...snapMarker(pts8, pts8[0][0], pts8[0][1], 0, 0.02) },
-        { type: 'bridge', name: '구리암사대교 북단', desc: '구리에서 서울 강북 산책로로 매끄럽게 진입', ...snapMarker(pts8, 37.5616, 127.1171, 0.04, 0.22) },
-        { type: 'bridge', name: '광진교 · 천호대교 북단', desc: '강변 직선 주로 · 아차산·광나루 조망', ...snapMarker(pts8, 37.5470, 127.1099, 0.14, 0.32) },
-        { type: 'bridge', name: '잠실철교 · 남단 승강기 (차량 0대)', desc: '차량 완전 분리 보행전용교 · 남단 승강기(엘리베이터)로 한강남자전거길 직결', ...snapMarker(pts8, 37.5245, 127.1015, 0.34, 0.48) },
-        { type: 'finish', name: '반환점 (10.55km) · 잠실한강공원', desc: '잠실선착장 부근 정확히 절반 반환 → 잠실철교 경유 구리 복귀', ...snapMarker(pts8, 37.5183, 127.0840, 0.47, 0.53) },
-      ],
-    },
-    {
-      id: 'jangja-gwangjin-jamsilrail-real',
-      number: '09',
-      title: '장자호수·광진교·잠실철교 실주 완성판',
-      subtitle: '장자호수공원 → 서측 토끼굴 → 광진교 남측 → 잠실철교 승강기 직결',
-      type: '순환 루프 · 집 왕복 21.1K',
-      color: '#FF5A36',
-      glowColor: 'rgba(255, 90, 54, 0.35)',
-      distanceKm: d9,
-      distanceLabel: `${d9.toFixed(1)} km`,
-      elevationGainM: 120,
-      difficulty: '중급 · 실주 GPS + 승강기 반영',
-      surface: '장자호수 산책로 · 서측 토끼굴 · 광진교 남측 · 잠실철교 승강기',
-      highlights: '실제 하프 완주 GPS 기반 직결 코스! 521생태체험장~구리리틀야구장 최단로 + 광진교 남측 무횡단보도 + 성내천 합수부→잠실철교 남단 승강기 바로 탑승 반영.',
-      tips: '공원 입구 기준 19.0km (주거지 왕복 약 2.1km 포함 시 집 현관 기준 정확히 21.1km!). 계단 통제 반영: 성내천 합수부 작은 다리 건너자마자 수변길 따라 100m 직진 → 잠실철교 남단 승강기 탑승!',
-      gpxFileName: 'hangang-09-jangja-gwangjin-jamsilrail-clean.gpx',
-      coordinates: pts9,
-      markers: [
-        { type: 'start', name: '출발/도착 · 장자호수공원 (아뜰리에 방면)', desc: '공원 입구 기준 19.0km (집 왕복 포함 시 딱 21.1km 하프 완주!)', ...snapMarker(pts9, pts9[0][0], pts9[0][1], 0, 0.02) },
-        { type: 'bridge', name: '구리리틀야구장 · 한강 합류 (서측 토끼굴)', desc: '521생태체험장 서측 길 → 강변북로 토끼굴 통과 최단 진입로', ...snapMarker(pts9, 37.5734, 127.1318, 0.06, 0.22) },
-        { type: 'bridge', name: '광진교 남측 보행로 (북→남 무횡단보도)', desc: '북단 지하보도→광진교 남측 보행로 직결! 다리 위 횡단보도 없이 광나루 하강', ...snapMarker(pts9, 37.5446, 127.1130, 0.26, 0.42) },
-        { type: 'bridge', name: '광나루·올림픽대교 남단 (강변길 유지)', desc: '올림픽대로 쪽 말고 반드시 수변 한강남자전거길로 직진', ...snapMarker(pts9, 37.5326, 127.1066, 0.40, 0.54) },
-        { type: 'bridge', name: '잠실철교 남단 승강기 (엘리베이터 탑승!)', desc: '계단 통제 반영: 성내천·한강 합수부 작은 다리 건너 수변길 100m 직진 → 승강기 타고 잠실철교 보행로 바로 진입', ...snapMarker(pts9, 37.5245, 127.1015, 0.46, 0.58) },
-        { type: 'bridge', name: '잠실철교 (남→북 도강 · 차 0대)', desc: '승강기 하차 후 차량 완전 분리 보행전용교 도강 → 강북 산책로 동진 복귀', ...snapMarker(pts9, 37.5280, 127.0992, 0.52, 0.65) },
-        { type: 'bridge', name: '구리한강 복귀 (서측 토끼굴)', desc: '구리리틀야구장 옆 서측 토끼굴로 올라가 장자호수공원 피니시', ...snapMarker(pts9, 37.5734, 127.1318, 0.80, 0.94) },
-      ],
-    },
     {
       id: 'jangja-gwangjin-jamsilbridge-21k',
       number: '10',
       title: '장자호수·광진교·잠실대교 21.1K 딱맞춤',
-      subtitle: '장자호수공원 → 광진교 → 잠실대교(급수 반환) → 잠실철교 승강기 → 복귀',
+      subtitle: '장자호수공원 → 광진교 → 잠실 수변 산책로(반환) → 잠실철교 승강기 → 복귀',
       type: '순환 루프 · 공원 딱 21.1K',
       color: '#8B5CF6',
       glowColor: 'rgba(139, 92, 246, 0.35)',
       distanceKm: d10,
       distanceLabel: `${d10.toFixed(1)} km`,
-      elevationGainM: 124,
+      elevationGainM: 122,
       difficulty: '중급 · 공원 출발/도착 21.1K',
-      surface: '장자호수 산책로 · 한강 남북 산책로 · 광진교/잠실철교 승강기',
-      highlights: '09번 실주 완성판에 잠실철교 승강기~잠실대교 남단(약 1km 평탄 구간) 급수 반환을 더해, 장자호수공원(아뜰리에)에서 시계를 켜고 꺼도 정확히 21.1km 하프마라톤이 찍히는 코스!',
-      tips: '잠실대교 남단(잠실한강공원) 편의점·음수대에서 반환 급수 후 수변길로 돌아와 잠실철교 남단 승강기 타고 도강하면 완벽한 21.1km!',
+      surface: '장자호수 산책로 · 한강 수변 보행로 · 광진교/잠실철교 승강기',
+      highlights: '장자호수공원(아뜰리에 방면) 출발·도착 자체로 정확히 21.1km 하프마라톤 완성! 성내천 보행교를 지나 올림픽대로 옆이 아닌 한강 물가 수변 공원 산책로(잠실나루나들목)로 잠실대교 남단까지 다녀온 뒤 잠실철교 남단 승강기로 올라가 도강합니다.',
+      tips: '광나루→성내천 보행교 건넌 직후 오른편(강변 쪽) 초록 수변 산책로로 진입해 잠실대교 남단에서 반환하세요. 복귀 시 성내천 보행교를 다시 건너자마자 좌측 80m 직진하면 잠실철교 남단 승강기 바로 앞입니다!',
       gpxFileName: 'hangang-10-jangja-gwangjin-jamsilbridge-21k.gpx',
       coordinates: pts10,
       markers: [
         { type: 'start', name: '출발/도착 · 장자호수공원 (아뜰리에 방면)', desc: '공원 입구 출발·도착 자체로 정확히 21.1km 하프 완주!', ...snapMarker(pts10, pts10[0][0], pts10[0][1], 0, 0.02) },
-        { type: 'bridge', name: '구리리틀야구장 · 한강 합류', desc: '521생태체험장 서측 길 → 강변북로 토끼굴 통과', ...snapMarker(pts10, 37.5734, 127.1318, 0.06, 0.20) },
-        { type: 'bridge', name: '광진교 남측 보행로 (북→남 무횡단보도)', desc: '북단 지하보도→남측 보행로 직결, 광나루한강공원 하강', ...snapMarker(pts10, 37.5446, 127.1130, 0.24, 0.40) },
-        { type: 'bridge', name: '잠실대교 남단 (급수 · 거리맞춤 반환점)', desc: '잠실철교 승강기 지나 1km 평탄 직진 후 급수·반환 → 승강기로 복귀', ...snapMarker(pts10, 37.5194, 127.0913, 0.44, 0.56) },
-        { type: 'bridge', name: '잠실철교 남단 승강기 (엘리베이터 탑승!)', desc: '반환 후 승강기 탑승해 잠실철교 보행로 진입 → 강북 산책로 동진 복귀', ...snapMarker(pts10, 37.5245, 127.1015, 0.52, 0.64) },
-        { type: 'bridge', name: '구리한강 복귀 (서측 토끼굴)', desc: '구리리틀야구장 옆 토끼굴 통과 후 장자호수공원 피니시', ...snapMarker(pts10, 37.5734, 127.1318, 0.80, 0.94) },
+        { type: 'bridge', name: '구리리틀야구장 · 한강 합류 (서측 토끼굴)', desc: '521생태체험장 서측 길 → 강변북로 토끼굴 통과 최단 진입로', ...snapMarker(pts10, 37.5734, 127.1318, 0.06, 0.20) },
+        { type: 'bridge', name: '광진교 남측 보행로 (북→남 무횡단보도)', desc: '북단 지하보도→광진교 남측 보행로 직결! 다리 위 횡단보도 없이 광나루 하강', ...snapMarker(pts10, 37.5446, 127.1130, 0.24, 0.40) },
+        { type: 'bridge', name: '잠실대교 남단 · 수변 반환점 (21.1K 거리맞춤)', desc: '잠실나루나들목 강변 초록 수변 산책로로 잠실대교 남단까지 평탄 직진 후 반환!', ...snapMarker(pts10, turnPt[0], turnPt[1], 0.44, 0.56) },
+        { type: 'bridge', name: '잠실철교 남단 승강기 (엘리베이터 탑승!)', desc: '반환 복귀 후 성내천 보행교 건너 좌측 80m 직진 → 승강기 타고 잠실철교 보행로 진입', ...snapMarker(pts10, 37.5245, 127.1015, 0.52, 0.65) },
+        { type: 'bridge', name: '잠실철교 (남→북 도강 · 차 0대)', desc: '승강기 하차 후 차량 완전 분리 보행전용교 도강 → 강북 산책로 동진 복귀', ...snapMarker(pts10, 37.5280, 127.0992, 0.55, 0.68) },
+        { type: 'bridge', name: '구리한강 복귀 (서측 토끼굴)', desc: '구리리틀야구장 옆 서측 토끼굴 통과 후 장자호수공원 피니시', ...snapMarker(pts10, 37.5734, 127.1318, 0.80, 0.94) },
       ],
     },
   ];
@@ -411,7 +394,7 @@ async function main() {
   }
 
   const outPath = path.resolve('hangang-half-marathon', 'data', 'routes.js');
-  const content = `// Auto-generated personalized Guri Half Marathon routes (Courses 08, 09, 10 — privacy-safe)\nwindow.HANGANG_COURSES = ${JSON.stringify(courses, null, 2)};\n`;
+  const content = `// Auto-generated personalized Guri Half Marathon route (Course 10 — privacy-safe)\nwindow.HANGANG_COURSES = ${JSON.stringify(courses, null, 2)};\n`;
   fs.writeFileSync(outPath, content, 'utf8');
   console.log(`\nSaved ${outPath} (${(content.length / 1024).toFixed(1)} KB)`);
 }

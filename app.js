@@ -459,7 +459,7 @@
   }
 
   function showAllCourses() {
-    state.activeCourseId = null;
+    state.activeCourseId = courses.length === 1 ? courses[0].id : null;
     map.closePopup();
     refreshCourseStyles();
     renderCourseCards();
@@ -550,7 +550,7 @@
       const bridgeBack = 12.0 * Math.exp(-(((frac - 0.62) / 0.03) ** 2));
       return (base + bridgeOut + bridgeBack + Math.sin(frac * Math.PI * 6) * 1.0).toFixed(1);
     }
-    if (course.id === 'jangja-gwangjin-jamsilrail-real' || course.id === 'jangja-gwangjin-jamsilbridge-21k') {
+    if (course.id === 'jangja-gwangjin-jamsilbridge-21k') {
       const jangjaStart = 7.0 * Math.exp(-(((frac - 0.03) / 0.06) ** 2));
       const jangjaEnd = 7.0 * Math.exp(-(((frac - 0.97) / 0.06) ** 2));
       const gwangjin = 10.5 * Math.exp(-(((frac - 0.34) / 0.03) ** 2));
@@ -822,12 +822,15 @@
   });
 
   // ==================== Boot ====================
+  if (courses.length === 1) {
+    state.activeCourseId = courses[0].id;
+  }
   createAllCourseLayers();
   refreshCourseStyles();
   renderCourseCards();
   updateHud();
 
-  // Fit all 4 courses cleanly on initial load
+  // Fit route cleanly on initial load
   const initialBounds = L.latLngBounds([]);
   courseLayerMap.forEach((entry) => initialBounds.extend(entry.bounds));
   map.fitBounds(initialBounds, getFlyPadding());
